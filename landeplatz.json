@@ -1,0 +1,51 @@
+{
+  "_kopf": "Copyright © 2026 Caelum GmbH, Kenny Looser. Alle Rechte vorbehalten. KI-Beitrag (Claude, GB-7), 02.12.2026 – Ausweis oneunitedflower.ch mit Gesicht cesium (Entscheid Kenny 02.12.: Atlas-Browser-Fassung hier). Freigabe Kenny offen (GB-8).",
+  "standard": "caelum-landeplatz/1",
+  "domain": "oneunitedflower.ch",
+  "titel": "One United Flower",
+  "untertitel": "Die Erde in 3D – flieg hin, wo deine Blume wachsen soll",
+  "farbe": "#4FB3C4",
+  "sprachen": [
+    "de",
+    "en",
+    "fr",
+    "it",
+    "es",
+    "pt-PT",
+    "ru",
+    "zh",
+    "ja"
+  ],
+  "bausteine": [
+    "sprache",
+    "logo",
+    "gans",
+    "rechtliches"
+  ],
+  "gesicht": {
+    "art": "cesium",
+    "pfad": "gesicht/",
+    "projekt": "CaelumAtlas/web",
+    "dienste": [
+      "https://tile.googleapis.com"
+    ],
+    "stile": [
+      "Cesium/Widgets/widgets.css",
+      "atlas.css"
+    ],
+    "skripte": [
+      "Cesium/Cesium.js",
+      "atlas.js"
+    ],
+    "oeffentlich": {
+      "datei": "atlas-config.json",
+      "sperre": "referrer"
+    }
+  },
+  "mutterschiff": "https://www.caelum.one",
+  "dns": {
+    "anbieter": "Hostpoint",
+    "art": "github-pages",
+    "umgestellt": false
+  }
+}

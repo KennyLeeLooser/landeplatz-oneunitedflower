@@ -1,0 +1,13 @@
+{
+  "format": "caelum-atlas-config/1",
+  "hinweis": "Google-SchlÃ¼ssel caelum-atlas (nur Map Tiles API, nur IP home). Nie in Plastic, Git oder Chat.",
+  "google": {
+    "mapTilesKey": "AIzaSyBIqQ_IxF4beSk7b24PM2dM4f8awauHsUQ"
+  },
+  "start": {
+    "breite": 47.3779,
+    "laenge": 8.5402,
+    "hoehe": 408,
+    "kamera": 1200
+  }
+}

@@ -1,0 +1,12 @@
+/* Copyright © 2026 Caelum GmbH, Kenny Looser. Alle Rechte vorbehalten. Caelum Atlas Web (CesiumJS). */
+.atlas { position: relative; overflow: hidden; background: #262624; }
+.atlas .cesium-viewer, .atlas .cesium-widget, .atlas .cesium-widget canvas { width: 100%; height: 100%; }
+/* Landeplatz: das Gesicht braucht eine feste Höhe, sonst wächst Cesiums Zeichenfläche mit dem Inhalt endlos mit (02.12.2026) */
+/* Strenge CSP blockt Cesiums Inline-Stile (3 Stellen in Cesium.js) – nur der Abstand der Quellenangabe fehlt sichtbar, hier ersetzt */
+.atlas .cesium-credit-delimiter { padding: 0 0.4em; }
+.gesicht.atlas { display: block; flex: 1; height: clamp(420px, 72vh, 960px); min-height: 0; }
+.atlas-hinweis { position: absolute; left: 16px; top: 16px; margin: 0; color: #E8E6E1; font: 14px system-ui, sans-serif; }
+.atlas-leiste { position: absolute; right: 12px; top: 12px; display: flex; gap: 8px; z-index: 2; }
+.atlas-leiste button { font: 14px "Segoe UI", system-ui, sans-serif; color: #E8E6E1; background: rgba(31, 30, 29, 0.85);
+  border: 1px solid #3A3A37; border-radius: 9px; padding: 6px 12px; min-height: 36px; cursor: pointer; }
+.atlas-leiste button:hover, .atlas-leiste button:focus-visible { border-color: #4FB3C4; }
