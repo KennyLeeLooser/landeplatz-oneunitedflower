@@ -14,7 +14,15 @@
   const hinweis = text => { let h = behaelter.querySelector('.atlas-hinweis'); if (!h) { h = document.createElement('p'); h.className = 'atlas-hinweis'; behaelter.append(h); } h.textContent = text; };
   if (typeof Cesium === 'undefined') { hinweis('Die Karte konnte nicht geladen werden.'); log('[Atlas U2] Cesium fehlt'); return; }
   const p = Object.fromEntries(new URLSearchParams(location.search));
-  const zahl = (k, d) => (p[k] !== undefined && !isNaN(+p[k])) ? +p[k] : d;
+  // Versuchsparameter nur als endliche Zahl in festen Grenzen (Codex-Prüfung 03.12.: ?bildrate=0 oder Infinity brach den Start)
+  const GRENZEN = { bildrate: [1, 240], aufloesung: [0.25, 2], sse: [1, 256], laden: [1, 64], cachemb: [16, 4096], tempo: [0.05, 20],
+    warten: [0, 120], bewegtsse: [0, 256], kegel: [0, 1], fovwarten: [0, 10], cullfaktor: [1, 1000], progressiv: [0, 1], geoid: [-200, 200] };
+  const zahl = (k, d) => {
+    const v = Number(p[k]);
+    if (p[k] === undefined || p[k] === '' || !Number.isFinite(v)) return d;
+    const g = GRENZEN[k];
+    return g ? Math.min(g[1], Math.max(g[0], v)) : v;
+  };
   log('[Atlas U2] Start');
   let konfig;
   try { konfig = await (await fetch(basis + 'atlas-config.json', { cache: 'no-store' })).json(); }
@@ -58,7 +66,8 @@
   if (p.bildrate !== undefined) viewer.targetFrameRate = zahl('bildrate', 60);
   if (p.fxaa !== undefined) viewer.scene.postProcessStages.fxaa.enabled = zahl('fxaa', 0) !== 0;
   if (p.hdr !== undefined) viewer.scene.highDynamicRange = zahl('hdr', 0) !== 0;
-  const tileset = await Cesium.Cesium3DTileset.fromUrl('https://tile.googleapis.com/v1/3dtiles/root.json?key=' + encodeURIComponent(key), {
+  let tileset;
+  try { tileset = await Cesium.Cesium3DTileset.fromUrl('https://tile.googleapis.com/v1/3dtiles/root.json?key=' + encodeURIComponent(key), {
     showCreditsOnScreen: true,
     maximumScreenSpaceError: zahl('sse', 16),
     cacheBytes: zahl('cachemb', 512) * 1024 * 1024,
@@ -72,7 +81,12 @@
     foveatedConeSize: zahl('kegel', 0.1),
     foveatedTimeDelay: zahl('fovwarten', 0.2),
     progressiveResolutionHeightFraction: zahl('progressiv', 0),
-  });
+  }); } catch (e) {
+    // Netz weg, Schlüssel gesperrt oder Kontingent erschöpft: verständlich melden statt leerer Fläche (Codex-Prüfung 03.12.)
+    hinweis('Die Karte ist gerade nicht erreichbar. Bitte später noch einmal versuchen.');
+    log('[Atlas U2] Kacheln nicht erreichbar: ' + String(e && e.message || e).split('?')[0]);
+    return;
+  }
   viewer.scene.primitives.add(tileset);
   // W2c: ?bewegtsse=n → gröbere Detailstufe nur solange sich die Kamera bewegt (Kreis/Drehen), danach zurück auf ?sse.
   // Handy-Standard 32 (Fold2 28.11.: Kachel-Abrufe beim Drehen 579 → 323 bei gleichen 60 Bilder/s); ?bewegtsse=0 schaltet aus.
