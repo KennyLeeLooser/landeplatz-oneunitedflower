@@ -134,28 +134,86 @@
     return { pos, dir, up };
   };
   const tempo = Math.max(zahl('tempo', 1), 0.01);
-  if (!p.flug) { startansicht(); return; }
+  if (!p.flug) { await startansicht(); return; }
 
   // Startansicht für Besucher (6a, Landeplatz oneunitedflower.ch): Kugel über Europa, Knöpfe fliegen zu den Zielen.
   // Steuerung = Cesium-Standard (Ziehen dreht, Mausrad/Zwei-Finger zoomt). Ziele kommen später aus der Zoomleiter (W3).
-  function startansicht() {
+  async function startansicht() {
     const welt = stellen(lon, lat - 4, 4e6, lon, lat);
     cam.setView({ destination: welt.pos, orientation: { direction: welt.dir, up: welt.up } });
-    const leiste = document.createElement('nav');
-    leiste.className = 'atlas-leiste';
-    const knopf = (text, ziel) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.textContent = text;
-      b.addEventListener('click', () => {
-        const v = stellen(ziel[0], ziel[1], ziel[2], ziel[3], ziel[4]);
-        cam.flyTo({ destination: v.pos, orientation: { direction: v.dir, up: v.up }, duration: ziel[5],
-          easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT });
-      });
-      leiste.append(b);
+    let orte;
+    try { const r = await fetch(basis + 'orte.json'); if (!r.ok) throw Error(); orte = await r.json(); }
+    catch { hinweis('Die Länderauswahl konnte nicht geladen werden.'); return; }
+    let texte = {};
+    try { texte = await (await fetch(basis + 'texte.json')).json(); } catch {}
+    const sprache = p.sprache || document.documentElement.lang || 'de';
+    const t = k => texte[k]?.[sprache] || texte[k]?.de || k;
+    const namen = new Intl.DisplayNames([sprache], { type: 'region' });
+    const landname = o => { try { return namen.of(o.c) || o.n; } catch { return o.n; } };
+    orte.sort((a, b) => landname(a).localeCompare(landname(b), 'de'));
+    let ort = orte.find(o => o.c === 'CH') || orte[0], stufe = 0;
+    const leiste = document.createElement('nav'); leiste.className = 'atlas-leiste'; leiste.setAttribute('aria-label', 'Zoomleiter');
+    const status = document.createElement('p'); status.className = 'atlas-status'; status.setAttribute('role', 'status');
+    const panel = document.createElement('section'); panel.className = 'atlas-menue'; panel.hidden = true; panel.id = 'atlas-orte';
+    const suche = document.createElement('input'); suche.type = 'search'; suche.placeholder = 'Land oder Hauptstadt suchen'; suche.setAttribute('aria-label', suche.placeholder);
+    const liste = document.createElement('div'); liste.className = 'atlas-ortsliste'; panel.append(suche, liste);
+    const buttons = new Map();
+    const mitteLand = () => {
+      const hit = cam.pickEllipsoid(new Cesium.Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2), el);
+      if (!hit) return;
+      const c = el.cartesianToCartographic(hit), x = Cesium.Math.toDegrees(c.longitude) * 100, y = Cesium.Math.toDegrees(c.latitude) * 100;
+      const enthaelt = ring => { let innen = false; for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+        const xi = ring[i], yi = ring[i + 1], xj = ring[j], yj = ring[j + 1];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) innen = !innen;
+      } return innen; };
+      const land = orte.find(o => o.p.some(enthaelt)); if (land) ort = land;
     };
-    knopf('Welt', [lon, lat - 4, 4e6, lon, lat, 3]);
-    knopf('Zürich', [lon, lat - 0.012, boden + 900, lon, lat, 6]);
-    behaelter.append(leiste);
+    const fliegen = (n, auswahl = false) => {
+      if (!auswahl && (n === 2 || n === 3)) mitteLand();
+      if (n === 1) { status.textContent = t('hinweis.miniatur'); return; }
+      stufe = n;
+      for (const [wert, button] of buttons) button.setAttribute('aria-pressed', String(wert === n));
+      status.textContent = n === 0 ? t('leiter.kugel') : landname(ort) + (n === 2 && ort.stadt ? ' › ' + (ort.stadt.t?.[sprache] || ort.stadt.n) : '');
+      if (n === 0) { cam.flyTo({ destination: welt.pos, orientation: { direction: welt.dir, up: welt.up }, duration: 2 }); return; }
+      if (n === 3 || !ort.stadt) {
+        const [w, s, e, norden] = ort.box;
+        cam.flyTo({ destination: Cesium.Rectangle.fromDegrees(w, s, e, norden), duration: 2 });
+        if (n === 2) status.textContent += ' · Keine Hauptstadt hinterlegt';
+      } else {
+        // Senkrechter Stadtblick mit Abstand: keine angenommene Bodenhöhe anderer Hauptstädte.
+        cam.flyTo({ destination: Cesium.Cartesian3.fromDegrees(ort.stadt.lon, ort.stadt.lat, 15000),
+          orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 }, duration: 3 });
+      }
+    };
+    const knopf = (text, titel, aktion) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.title = titel; b.setAttribute('aria-label', titel);
+      b.addEventListener('click', aktion); leiste.append(b); return b;
+    };
+    knopf('Z\u00fcrich', 'Z\u00fcrich', () => {
+      const v = stellen(lon, lat - 0.012, boden + 900, lon, lat);
+      cam.flyTo({ destination: v.pos, orientation: { direction: v.dir, up: v.up }, duration: 6, easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT });
+    });
+    const menue = knopf('Menü', 'Länder und Städte', () => { panel.hidden = !panel.hidden; menue.setAttribute('aria-expanded', String(!panel.hidden)); if (!panel.hidden) suche.focus(); });
+    menue.setAttribute('aria-expanded', 'false'); menue.setAttribute('aria-controls', panel.id);
+    knopf('+', 'Näher', () => fliegen(stufe === 0 ? 3 : stufe === 3 ? 2 : 1));
+    for (const [n, text, titel] of [[1, '1', t('leiter.miniatur')], [2, '2', t('leiter.stadt')], [3, '3', t('leiter.land')], [0, '\u25cf', t('leiter.kugel')]]) {
+      const b = knopf(text, titel, () => fliegen(n)); buttons.set(n, b); b.setAttribute('aria-pressed', String(n === 0));
+      if (n === 1) b.classList.add('atlas-bald');
+    }
+    knopf('−', 'Weiter weg', () => fliegen(stufe === 2 ? 3 : 0));
+    const anzeigen = () => {
+      liste.replaceChildren(); const q = suche.value.trim().toLocaleLowerCase('de');
+      for (const o of orte) {
+        const text = landname(o) + (o.stadt ? ' · ' + (o.stadt.t?.[sprache] || o.stadt.n) : '');
+        if (q && !(text + ' ' + o.c + ' ' + o.n).toLocaleLowerCase('de').includes(q)) continue;
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
+        b.addEventListener('click', () => { ort = o; panel.hidden = true; menue.setAttribute('aria-expanded', 'false'); menue.focus(); fliegen(stufe === 2 ? 2 : 3, true); }); liste.append(b);
+      }
+      if (!liste.childElementCount) liste.textContent = 'Keine Treffer';
+    };
+    suche.addEventListener('input', anzeigen);
+    panel.addEventListener('keydown', e => { if (e.key === 'Escape') { panel.hidden = true; menue.setAttribute('aria-expanded', 'false'); menue.focus(); } });
+    anzeigen(); behaelter.append(leiste, panel, status);
     log('[Atlas U2] Startansicht');
   }
   log('[Atlas Flug] Bahn ' + p.flug + ', ' + (bahn.length - 1) + ' Abschnitte, Tempo ' + tempo + ', Vorladen ' + tileset.preloadFlightDestinations);
@@ -206,4 +264,9 @@
   }
   m = null;
   log('[Atlas Flug] ENDE\n' + zus.join('\n'));
+  // Nur der lokale Entwicklungsserver nimmt Messungen an; statischer Landeplatz bleibt ohne API.
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+    fetch('/api/messung', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profil: handy ? 'handy' : 'pc', bahn: p.flug, abschnitte: zus }) }).catch(() => {});
+  }
 })();

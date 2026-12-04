@@ -6,3 +6,4 @@ Hier liegt die Karten-App (Caelum Atlas, `CaelumAtlas/web/`):
 - atlas.js und Stile atlas.css aus `CaelumAtlas/web/`.
 - `atlas-config.json` = Browser-Zugang zu https://tile.googleapis.com, **nur** auf die Referrer https://oneunitedflower.ch/* und https://www.oneunitedflower.ch/* gesperrt.
 - Fremde Dienste (CSP): https://tile.googleapis.com.
+- `orte.json` (Länder, Hauptstädte, Zoomleiter) und `texte.json` (Menütexte in 9 Sprachen) aus `CaelumAtlas/web/`, lädt atlas.js neben sich.
