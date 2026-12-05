@@ -212,7 +212,7 @@
     };
     const fliegen = (n, auswahl = false) => {
       if (!auswahl && (n === 2 || n === 3)) mitteLand();
-      if (n === 1) { status.textContent = t('hinweis.miniatur'); return; }
+      if (n === 1) { status.textContent = t('hinweis.miniatur').replace('{0}', () => landname(ort)); return; }
       stufe = n;
       for (const [wert, button] of buttons) button.setAttribute('aria-pressed', String(wert === n));
       status.textContent = n === 0 ? t('leiter.kugel') : landname(ort) + (n === 2 && ort.stadt ? ' › ' + (ort.stadt.t?.[sprache] || ort.stadt.n) : '');
