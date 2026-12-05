@@ -1,0 +1,19 @@
+{
+  "standard": "caelum-atlas-rennen/1",
+  "_kopf": "Copyright © 2026 Caelum GmbH, Kenny Looser. G2 RC-Race (Claude, GB-7, 05.12.2026), Freigabe offen (GB-8). Masse in echten Metern, ENU um den Zytglogge wie bern.geo.json.",
+  "stadt": "Bern",
+  "name": "Altstadt-Oval · Käfigturm – Zytglogge",
+  "_strecke": "Oval in der Hauptgasse (Mittellinie y = 0,04·x, Gasse 22 m breit): Spuren 8,5 m neben der Achse, damit Käfigturm (−300 | −12) und Zytglogge (0 | 0) in der Mitte stehen bleiben; Kehren an beiden Enden. Fahrbahn-Oberkante 0,45 m (Gassenbelag 0,15 m + 0,3 m Carrera-Bahn).",
+  "massstab": 200,
+  "form": { "art": "oval", "von": [-420, -16.8], "bis": [420, 16.8], "abstand": 8.5, "schritt": 10, "bogen": 24 },
+  "breite": 4.0,
+  "hoehe": 0.45,
+  "runden": 3,
+  "start": 0.155,
+  "sektoren": [0.3333, 0.6667],
+  "fahrzeug": {
+    "laenge": 4.5, "breite": 2.0, "radstand": 2.6,
+    "spitze": 40, "rueckwaerts": 8, "beschleunigung": 14, "bremse": 30, "rollen": 2,
+    "querhaftung": 14, "lenkwinkel": 0.55
+  }
+}

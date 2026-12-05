@@ -41,7 +41,7 @@
   if (typeof Cesium === 'undefined') { hinweis('Die Karte konnte nicht geladen werden.'); log('[Atlas U2] Cesium fehlt'); return; }
   // Versuchsparameter nur als endliche Zahl in festen Grenzen (Codex-Prüfung 03.12.: ?bildrate=0 oder Infinity brach den Start)
   const GRENZEN = { bildrate: [1, 240], aufloesung: [0.25, 2], sse: [1, 256], laden: [1, 64], cachemb: [16, 4096], tempo: [0.05, 20],
-    warten: [0, 120], bewegtsse: [0, 256], kegel: [0, 1], fovwarten: [0, 10], cullfaktor: [1, 1000], progressiv: [0, 1], geoid: [-200, 200] };
+    warten: [0, 120], bewegtsse: [0, 256], kegel: [0, 1], fovwarten: [0, 10], cullfaktor: [1, 1000], progressiv: [0, 1], geoid: [-200, 200], schatten: [0, 1] };
   const zahl = (k, d) => {
     const v = Number(p[k]);
     if (p[k] === undefined || p[k] === '' || !Number.isFinite(v)) return d;
@@ -123,7 +123,7 @@
     const neustart = () => {
       if (fertig) return; fertig = true; clearTimeout(uhr);
       try { viewer.destroy(); } catch {}
-      behaelter.querySelectorAll('.atlas-leiste, .atlas-menue, .atlas-status').forEach(x => x.remove());
+      behaelter.querySelectorAll('.atlas-leiste, .atlas-menue, .atlas-status, .atlas-rennen-tafel, .atlas-rennen-mitte, .atlas-rennen-hilfe').forEach(x => x.remove());
       aufbauen(gemerkt);
     };
     viewer.canvas.addEventListener('webglcontextrestored', neustart, { once: true });
@@ -297,10 +297,90 @@
       for (const [wert, button] of buttons) button.setAttribute('aria-pressed', String(wert === n));
       status.textContent = n === 0 ? t('leiter.kugel') : landname(ort) + (n <= 2 && ort.stadt ? ' › ' + stadtname() : '');
     };
+    // Licht der Miniatur (05.12.2026): Ohne Kacheln sah man Weltall, Sterne und die Sonne (je nach Uhrzeit unter dem Modell),
+    // das Modell wirkte flach und hell. Solange die Miniatur steht: Taghimmel als Hintergrund, feste Nachmittagssonne aus
+    // Südwest (unabhängig von der Uhrzeit), weniger Glanz, am PC weiche Schatten. Beim Verlassen alles zurück.
+    let szeneVorher;
+    const miniaturLicht = (enu) => {
+      const sc = viewer.scene;
+      if (!szeneVorher) szeneVorher = { light: sc.light, bg: Cesium.Color.clone(sc.backgroundColor), sky: sc.skyBox && sc.skyBox.show,
+        atm: sc.skyAtmosphere && sc.skyAtmosphere.show, sonne: sc.sun && sc.sun.show, mond: sc.moon && sc.moon.show, schatten: viewer.shadows };
+      if (sc.skyBox) sc.skyBox.show = false;
+      if (sc.skyAtmosphere) sc.skyAtmosphere.show = false;
+      if (sc.sun) sc.sun.show = false;
+      if (sc.moon) sc.moon.show = false;
+      sc.backgroundColor = Cesium.Color.fromBytes(172, 204, 232, 255);
+      // Licht fällt von Südwest, 40° über dem Horizont, Richtung Nordost nach unten (ENU → Welt)
+      const enuRichtung = Cesium.Cartesian3.normalize(new Cesium.Cartesian3(0.55, 0.6, -0.58), new Cesium.Cartesian3());
+      const richtung = Cesium.Matrix4.multiplyByPointAsVector(enu, enuRichtung, new Cesium.Cartesian3());
+      sc.light = new Cesium.DirectionalLight({ direction: Cesium.Cartesian3.normalize(richtung, richtung),
+        color: Cesium.Color.fromBytes(255, 244, 226), intensity: 1.5 });
+      if (zahl('schatten', handy ? 0 : 1) !== 0) {
+        viewer.shadows = true;
+        sc.shadowMap.softShadows = true;
+        sc.shadowMap.darkness = 0.45;
+        sc.shadowMap.maximumDistance = 3500;   // Modell ~2,1 × 1,3 km in Weltmetern, Kamera 2 km entfernt
+        sc.shadowMap.size = 4096;              // 2048 gibt auf der flachen Wiese Streifen (Schattenakne)
+        // Akne trotzdem: Versatz für Modelle erhöhen (Cesium-intern, fehlt die Eigenschaft, bleibt der Standard)
+        const bias = sc.shadowMap._primitiveBias;
+        if (bias) { bias.normalOffsetScale = 40; bias.depthBias = 0.002; }
+      }
+    };
+    const miniaturLichtAus = () => {
+      if (!szeneVorher) return;
+      const sc = viewer.scene, v = szeneVorher; szeneVorher = undefined;
+      sc.light = v.light; sc.backgroundColor = v.bg; viewer.shadows = v.schatten;
+      if (sc.skyBox) sc.skyBox.show = v.sky;
+      if (sc.skyAtmosphere) sc.skyAtmosphere.show = v.atm;
+      if (sc.sun) sc.sun.show = v.sonne;
+      if (sc.moon) sc.moon.show = v.mond;
+    };
+    // G2c RC-Rennen (06.12.2026): wie in Unity ein Knopf „RC-Rennen“, sobald die offene Miniatur eine <id>.rennen.json hat.
+    // rennen.js (Kern + Cesium-Ansicht) wird erst beim ersten Klick geladen. ?rennen=1 startet sofort, ?autopilot=1 fährt selbst (Prüfung).
+    let rennKnopf, rennen, rennOrt;   // rennOrt: { id, enu, daten } der offenen Miniatur
+    const rennKnopfZeigen = () => {
+      if (!rennKnopf) return;
+      rennKnopf.hidden = !(rennOrt && rennOrt.daten);
+      const text = t(rennen ? 'rennen.ende' : 'rennen.start');
+      rennKnopf.textContent = text; rennKnopf.title = text; rennKnopf.setAttribute('aria-label', text);
+      rennKnopf.setAttribute('aria-pressed', String(!!rennen));
+      behaelter.classList.toggle('atlas-rennt', !!rennen);   // schmal: Leiste bis auf „Rennen beenden“ ausblenden (Lenkzone rechts)
+    };
+    const rennenSkript = () => window.AtlasRennen ? Promise.resolve(window.AtlasRennen) : new Promise((ok, nein) => {
+      const s = document.createElement('script'); s.src = basis + 'rennen.js';
+      s.onload = () => window.AtlasRennen ? ok(window.AtlasRennen) : nein(Error('AtlasRennen fehlt')); s.onerror = () => nein(Error('rennen.js nicht geladen'));
+      document.head.append(s);
+    });
+    const ueberblick = enu => {
+      cam.cancelFlight();
+      // Blick von Süden auf die Mitte des Altstadtmodells, in Metern relativ zum Zytglogge.
+      const ziel = Cesium.Matrix4.multiplyByPoint(enu, new Cesium.Cartesian3(330, 20, 0), new Cesium.Cartesian3());
+      cam.lookAt(ziel, new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-48), 2050));
+      cam.lookAtTransform(Cesium.Matrix4.IDENTITY);
+    };
+    const rennenAus = (zurueck = false) => {
+      if (rennen) { rennen.beenden(); rennen = undefined; log('[Atlas G2c] Rennen beendet'); if (zurueck && rennOrt) ueberblick(rennOrt.enu); }
+      rennKnopfZeigen();
+    };
+    const rennenAn = async () => {
+      if (rennen || !rennOrt || !rennOrt.daten) return;
+      const ortJetzt = rennOrt;
+      try {
+        const R = await rennenSkript();
+        if (rennen || rennOrt !== ortJetzt || kontextWeg) return;
+        const strecke = R.Strecke.lesen(ortJetzt.daten);
+        rennen = R.ansicht({ Cesium, viewer, enu: ortJetzt.enu, strecke, behaelter, t, handy, schluessel: ortJetzt.id, autopilot: p.autopilot === '1' });
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // Leertaste = Bremse, nicht der Knopf
+        log('[Atlas G2c] Rennen gestartet: ' + strecke.name + ', ' + Math.round(strecke.laenge) + ' m, ' + strecke.runden + ' Runden');
+      } catch (e) { log('[Atlas G2c] Rennen nicht verfügbar: ' + fehlerText(e)); }
+      rennKnopfZeigen();
+    };
     const miniaturAus = () => {
+      rennenAus(); rennOrt = undefined; rennKnopfZeigen();
       anfrage++;
       if (modell) viewer.scene.primitives.remove(modell);
       modell = undefined;
+      miniaturLichtAus();
       tileset.show = true;
     };
     const miniaturAn = async (kameraBehalten = false) => {
@@ -325,20 +405,27 @@
         const enu = Cesium.Transforms.eastNorthUpToFixedFrame(anker);
         const modelMatrix = Cesium.Matrix4.multiplyByUniformScale(enu, massstab, new Cesium.Matrix4());
         // Nur Y-up zu Z-up umrechnen. Die glTF-Vorwärtsachse darf ENU nicht zusätzlich drehen.
-        const geladen = await Cesium.Model.fromGltfAsync({ url: pfad + '.glb', modelMatrix, forwardAxis: Cesium.Axis.X });
+        const geladen = await Cesium.Model.fromGltfAsync({ url: pfad + '.glb', modelMatrix, forwardAxis: Cesium.Axis.X,
+          shadows: Cesium.ShadowMode.ENABLED });
         if (!aktuell()) { geladen.destroy(); return; }
+        // Weniger Umgebungsglanz: diffus voll, Spiegelung gedämpft (sonst wirken Dächer und Wiese ausgewaschen)
+        if (geladen.imageBasedLighting) geladen.imageBasedLighting.imageBasedLightingFactor = new Cesium.Cartesian2(0.8, 0.25);
         modell = viewer.scene.primitives.add(geladen);
         modell.errorEvent.addEventListener(fehlt);
         modell.readyEvent.addEventListener(() => {
           if (!aktuell()) return;
           tileset.show = false;
+          miniaturLicht(enu);
           stufeSetzen(1);
+          // G2c: Rennstrecke dieser Miniatur (fehlt sie, bleibt der Knopf verborgen)
+          const ortJetzt = rennOrt = { id, enu, daten: null };
+          fetch(pfad + '.rennen.json').then(r => r.ok ? r.json() : null).then(d => {
+            if (rennOrt !== ortJetzt || !d) return;
+            ortJetzt.daten = d; rennKnopfZeigen();
+            if (p.rennen === '1') void rennenAn();
+          }).catch(() => {});
           if (kameraBehalten) return;
-          cam.cancelFlight();
-          // Blick von Süden auf die Mitte des Altstadtmodells, in Metern relativ zum Zytglogge.
-          const ziel = Cesium.Matrix4.multiplyByPoint(enu, new Cesium.Cartesian3(330, 20, 0), new Cesium.Cartesian3());
-          cam.lookAt(ziel, new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-48), 2050));
-          cam.lookAtTransform(Cesium.Matrix4.IDENTITY);
+          ueberblick(enu);
         });
       } catch { fehlt(); }
     };
@@ -377,6 +464,8 @@
       const b = knopf(text, titel, () => fliegen(n)); buttons.set(n, b);
     }
     knopf('−', 'Weiter weg', () => fliegen(stufe === 1 ? 2 : stufe === 2 ? 3 : 0));
+    rennKnopf = knopf(t('rennen.start'), t('rennen.start'), () => { if (rennen) rennenAus(true); else void rennenAn(); });
+    rennKnopf.classList.add('atlas-rennen-knopf'); rennKnopfZeigen();
     const anzeigen = () => {
       liste.replaceChildren(); const q = suche.value.trim().toLocaleLowerCase('de');
       for (const o of orte) {

@@ -20,3 +20,22 @@
 .atlas-menue input { box-sizing: border-box; width: 100%; min-height: 44px; font: 16px system-ui; }
 .atlas-ortsliste button { display: block; width: 100%; min-height: 44px; text-align: left; padding: 8px; color: inherit; background: transparent; border: 0; border-bottom: 1px solid #3A3A37; font: 14px system-ui; cursor: pointer; }
 .atlas-ortsliste button:hover, .atlas-ortsliste button:focus-visible { background: #24505a; }
+/* G2c RC-Rennen (06.12.2026): Renntafel oben Mitte, Countdown/Ziel gross, Hilfe unten; Klicks gehen durch auf die Karte */
+.atlas-rennen-tafel { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); margin: 0; padding: 8px 14px; color: #E8E6E1;
+  background: #1f1e1deb; border: 1px solid #3A3A37; font: 600 15px system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; z-index: 2; }
+.atlas-rennen-tafel.wand { border-color: #D11F14; }
+.atlas-rennen-mitte { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); color: #fff; font: 800 64px system-ui, sans-serif;
+  text-shadow: 0 2px 12px #000a; pointer-events: none; z-index: 2; text-align: center; }
+.atlas-rennen-mitte:empty { display: none; }
+.atlas-rennen-hilfe { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); margin: 0; padding: 6px 10px; color: #E8E6E1;
+  background: #1f1e1dcc; font: 13px system-ui, sans-serif; pointer-events: none; z-index: 2; max-width: calc(100% - 32px); text-align: center; }
+.atlas-leiste button.atlas-rennen-knopf { border-color: #D11F14; }
+/* schmal: Zoomleiter steht rechts als Spalte → Tafel und Hilfe links unten, ohne die Spalte zu überdecken */
+@media (max-width: 700px) {
+  .atlas-rennen-tafel, .atlas-rennen-hilfe { left: 12px; transform: none; max-width: calc(100% - 96px); white-space: normal; text-align: left; }
+  .atlas-rennen-tafel { top: auto; bottom: 12px; font-size: 13px; }
+  .atlas-rennen-hilfe { bottom: 72px; font-size: 12px; }
+  .atlas-rennen-mitte { font-size: 44px; left: calc(50% - 42px); }
+  .atlas-rennt .atlas-leiste button:not(.atlas-rennen-knopf) { display: none; }
+  .atlas-rennt .atlas-leiste { top: auto; bottom: 12px; }
+}
