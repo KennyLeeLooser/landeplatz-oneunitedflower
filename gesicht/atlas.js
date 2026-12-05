@@ -23,13 +23,20 @@
     const g = GRENZEN[k];
     return g ? Math.min(g[1], Math.max(g[0], v)) : v;
   };
-  log('[Atlas U2] Start');
+  // D1b 05.12.2026: der ganze Aufbau als Funktion – nach einem WebGL-Kontextverlust baut sie den Viewer mit der gemerkten Kamera neu.
+  const aufbauen = async kamera => {
+  log(kamera ? '[Atlas U2] Neustart nach Kontextverlust' : '[Atlas U2] Start');
   let konfig;
   try { konfig = await (await fetch(basis + 'atlas-config.json', { cache: 'no-store' })).json(); }
   catch (e) { hinweis('Die Karte ist noch nicht eingerichtet.'); log('[Atlas U2] atlas-config.json fehlt'); return; }
   const key = konfig.google && konfig.google.mapTilesKey;
   const s = konfig.start || {};
   const lon = s.laenge ?? 8.5402, lat = s.breite ?? 47.3779;
+  // Texte früh laden: der Hinweis beim Kontextverlust braucht sie schon vor der Startansicht
+  let texte = {};
+  try { texte = await (await fetch(basis + 'texte.json')).json(); } catch {}
+  const sprache = p.sprache || document.documentElement.lang || 'de';
+  const t = k => texte[k]?.[sprache] || texte[k]?.de || k;
 
   // W2b Profil: Handy (Touch, schmal) bekommt den billigen CSS-Himmel statt der Cesium-Atmosphäre (Redmi 20 → 56 Bilder/s in Kugelhöhe).
   // ?profil=pc|handy erzwingt, ?himmel=0|1 überschreibt.
@@ -45,6 +52,38 @@
     contextOptions: { webgl: { alpha: !cesiumHimmel } },   // durchsichtig → CSS-Himmel dahinter
   });
   viewer.scene.skyBox.show = true;
+
+  // D1b: WebGL-Kontextverlust (Tabwechsel, Fenstergrösse, Speichermangel am Handy). Cesium rendert sonst weiter und zeigt
+  // „Fragment shader failed to compile. Compile log: null“ als Fehlerdialog, bis neu geladen wird. Stattdessen: eigene Meldung,
+  // Cesium-Dialog unterdrücken, Viewer bei „restored“ bzw. nach 2 s mit derselben Kamera neu aufbauen (Messbahnen: nur melden).
+  let kontextWeg = false;
+  const fehlerPanel = viewer.cesiumWidget.showErrorPanel.bind(viewer.cesiumWidget);
+  viewer.cesiumWidget.showErrorPanel = (titel, nachricht, fehler) => {
+    const gl = viewer.scene && viewer.scene.context && viewer.scene.context._gl;
+    if (kontextWeg || (gl && gl.isContextLost && gl.isContextLost())) { log('[Atlas U2] Cesium-Fehler nach Kontextverlust unterdrückt: ' + titel); return; }
+    fehlerPanel(titel, nachricht, fehler);
+  };
+  viewer.canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault();
+    if (kontextWeg) return;
+    kontextWeg = true;
+    const c = viewer.camera;
+    const gemerkt = { pos: Cesium.Cartesian3.clone(c.positionWC), dir: Cesium.Cartesian3.clone(c.directionWC), up: Cesium.Cartesian3.clone(c.upWC) };
+    viewer.useDefaultRenderLoop = false;
+    hinweis(t('hinweis.grafik'));
+    log('[Atlas U2] WebGL-Kontext verloren');
+    if (p.flug) return;   // Messbahn: Werte wären nach dem Neustart nicht vergleichbar
+    let fertig = false, uhr;
+    const neustart = () => {
+      if (fertig) return; fertig = true; clearTimeout(uhr);
+      try { viewer.destroy(); } catch {}
+      behaelter.querySelectorAll('.atlas-leiste, .atlas-menue, .atlas-status').forEach(x => x.remove());
+      aufbauen(gemerkt);
+    };
+    viewer.canvas.addEventListener('webglcontextrestored', neustart, { once: true });
+    uhr = setTimeout(neustart, 2000);
+  }, false);
+
   if (!cesiumHimmel) {
     const sc = viewer.scene;
     sc.skyAtmosphere.show = false; sc.skyBox.show = false; sc.sun.show = false; sc.moon.show = false;
@@ -88,6 +127,7 @@
     return;
   }
   viewer.scene.primitives.add(tileset);
+  if (kamera) { const h = behaelter.querySelector('.atlas-hinweis'); if (h) h.remove(); }   // Neustart geglückt
   // W2c: ?bewegtsse=n → gröbere Detailstufe nur solange sich die Kamera bewegt (Kreis/Drehen), danach zurück auf ?sse.
   // Handy-Standard 32 (Fold2 28.11.: Kachel-Abrufe beim Drehen 579 → 323 bei gleichen 60 Bilder/s); ?bewegtsse=0 schaltet aus.
   const sseRuhe = tileset.maximumScreenSpaceError, sseBewegt = zahl('bewegtsse', handy ? 32 : 0);
@@ -140,16 +180,18 @@
   // Steuerung = Cesium-Standard (Ziehen dreht, Mausrad/Zwei-Finger zoomt). Ziele kommen später aus der Zoomleiter (W3).
   async function startansicht() {
     const welt = stellen(lon, lat - 4, 4e6, lon, lat);
-    cam.setView({ destination: welt.pos, orientation: { direction: welt.dir, up: welt.up } });
+    if (kamera) cam.setView({ destination: kamera.pos, orientation: { direction: kamera.dir, up: kamera.up } });   // D1b: Blick wie vor dem Verlust
+    else cam.setView({ destination: welt.pos, orientation: { direction: welt.dir, up: welt.up } });
     let orte;
     try { const r = await fetch(basis + 'orte.json'); if (!r.ok) throw Error(); orte = await r.json(); }
     catch { hinweis('Die Länderauswahl konnte nicht geladen werden.'); return; }
-    let texte = {};
-    try { texte = await (await fetch(basis + 'texte.json')).json(); } catch {}
-    const sprache = p.sprache || document.documentElement.lang || 'de';
-    const t = k => texte[k]?.[sprache] || texte[k]?.de || k;
     const namen = new Intl.DisplayNames([sprache], { type: 'region' });
-    const landname = o => { try { return namen.of(o.c) || o.n; } catch { return o.n; } };
+    // D1a: Intl kennt die X-Gebiete nicht (XC, XG, XS) und gibt dann das Kürzel selbst zurück → texte.json „land.XX“, sonst Name aus orte.json
+    const landname = o => {
+      let n; try { n = namen.of(o.c); } catch {}
+      if (n && n !== o.c) return n;
+      return texte['land.' + o.c] ? t('land.' + o.c) : (o.t?.[sprache] || o.n);
+    };
     orte.sort((a, b) => landname(a).localeCompare(landname(b), 'de'));
     let ort = orte.find(o => o.c === 'CH') || orte[0], stufe = 0;
     const leiste = document.createElement('nav'); leiste.className = 'atlas-leiste'; leiste.setAttribute('aria-label', 'Zoomleiter');
@@ -269,4 +311,6 @@
     fetch('/api/messung', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profil: handy ? 'handy' : 'pc', bahn: p.flug, abschnitte: zus }) }).catch(() => {});
   }
+  };
+  await aufbauen(null);
 })();
