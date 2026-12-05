@@ -15,6 +15,23 @@
   const original = p.ansicht === 'original';
   const messflug = !original && p.flug;
   const auswahl = { land: 'CH', stufe: 0 };
+  // G3a/G3b 05.12.2026: anonyme Besuchswerte an atlas-api.caelum.one – nur mit "messung": true in atlas-config.json, ohne Ort,
+  // ohne Kennung, einmal je Besuch (nach 30 s oder beim Verlassen). Der Worker speichert nur bei MESSUNG = "an".
+  const besuch = { t0: performance.now(), api: '', messen: false, sprossen: new Set(), kontextverlust: 0, ruht: false,
+    kacheln: 0, ersteKachelMs: null, geladenMs: null, bilder: [], gesendet: false, webgl2: false, sprache: 'de', handy: false };
+  const besuchSenden = () => {
+    if (besuch.gesendet || !besuch.messen || !besuch.api || messflug) return;
+    besuch.gesendet = true;
+    const b = [...besuch.bilder].sort((x, y) => x - y);
+    const daten = { profil: besuch.handy ? 'handy' : 'pc', ansicht: original ? 'original' : 'interpretation', sprache: besuch.sprache,
+      webgl2: besuch.webgl2, fps: b.length ? b[b.length >> 1] : null, ersteKachelMs: besuch.ersteKachelMs, geladenMs: besuch.geladenMs,
+      kacheln: besuch.kacheln, sprossen: [...besuch.sprossen], kontextverlust: besuch.kontextverlust, ruht: besuch.ruht };
+    // Ohne Content-Type = einfache Anfrage (kein CORS-Vorabruf); keepalive überlebt das Schliessen der Seite
+    try { fetch(besuch.api + '/messung', { method: 'POST', body: JSON.stringify(daten), keepalive: true }).catch(() => {}); } catch {}
+    log('[Atlas U2] Besuchswerte gesendet');
+  };
+  addEventListener('pagehide', besuchSenden);
+  setTimeout(besuchSenden, 30000);
   const hinweis = (text, sichtbar = !original) => { if (!sichtbar) return; let h = behaelter.querySelector('.atlas-hinweis'); if (!h) { h = document.createElement('p'); h.className = 'atlas-hinweis'; behaelter.append(h); } h.textContent = text; };
   // G4c: Fehlertext ohne Schlüssel; Kontingent leer = HTTP 429 bzw. Google „RESOURCE_EXHAUSTED“/„quota“ (Cesium RequestErrorEvent)
   const fehlerText = e => (e === undefined || e === null ? '' : String(e.message || e) +
@@ -45,10 +62,22 @@
   try { texte = await (await fetch(basis + 'texte.json')).json(); } catch {}
   const sprache = p.sprache || document.documentElement.lang || 'de';
   const t = k => texte[k]?.[sprache] || texte[k]?.de || k;
+  besuch.api = typeof konfig.api === 'string' && /^https:\/\//.test(konfig.api) ? konfig.api.replace(/\/+$/, '') : '';
+  besuch.messen = konfig.messung === true;
+  besuch.sprache = sprache;
+  // G4 eigene Kostenbremse (atlas-api.caelum.one): schon jetzt fragen, solange der Hauptfaden frei ist – der Viewer-Aufbau blockiert
+  // ihn sonst länger als die Wartezeit (Prüfung 05.12.: „zu“ wurde dadurch übergangen). Antwortet sie nicht in 4 s, lädt die Karte
+  // trotzdem (die Bremse schützt vor Kosten, darf die Karte aber nicht lahmlegen). Messbahnen und lokale Tests haben kein "api".
+  const bremse = besuch.api && !messflug
+    ? fetch(besuch.api + '/start', { method: 'POST', signal: AbortSignal.timeout(4000) })
+        .then(async r => (r.ok ? (await r.json()).frei !== false : true))
+        .catch(e => { log('[Atlas U2] Bremse nicht erreichbar, lade trotzdem: ' + fehlerText(e)); return true; })
+    : Promise.resolve(true);
 
   // W2b Profil: Handy (Touch, schmal) bekommt den billigen CSS-Himmel statt der Cesium-Atmosphäre (Redmi 20 → 56 Bilder/s in Kugelhöhe).
   // ?profil=pc|handy erzwingt, ?himmel=0|1 überschreibt.
   const handy = p.profil ? p.profil === 'handy' : (matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 600);
+  besuch.handy = handy;
   const cesiumHimmel = zahl('himmel', handy ? 0 : 1) !== 0;
   // Gleichzeitige Abrufe je Server (Cesium-Standard 18)
   Cesium.RequestScheduler.requestsByServer['tile.googleapis.com:443'] = zahl('laden', 18);
@@ -82,6 +111,7 @@
     e.preventDefault();
     if (kontextWeg) return;
     kontextWeg = true;
+    besuch.kontextverlust++;
     const c = viewer.camera;
     const gemerkt = { pos: Cesium.Cartesian3.clone(c.positionWC), dir: Cesium.Cartesian3.clone(c.directionWC), up: Cesium.Cartesian3.clone(c.upWC) };
     viewer.useDefaultRenderLoop = false;
@@ -120,6 +150,14 @@
   if (p.bildrate !== undefined) viewer.targetFrameRate = zahl('bildrate', 60);
   if (p.fxaa !== undefined) viewer.scene.postProcessStages.fxaa.enabled = zahl('fxaa', 0) !== 0;
   if (p.hdr !== undefined) viewer.scene.highDynamicRange = zahl('hdr', 0) !== 0;
+  besuch.webgl2 = !!viewer.scene.context.webgl2;
+  // Bilder/s je Sekunde in den ersten 30 s (für die Besuchswerte; Median beim Senden)
+  if (!kamera) { let n = 0, sek = performance.now();
+    const zaehlen = () => { n++; const jetzt = performance.now();
+      if (jetzt - sek >= 1000) { besuch.bilder.push(Math.round(n * 1000 / (jetzt - sek))); n = 0; sek = jetzt; }
+      if (jetzt - besuch.t0 > 30000) viewer.scene.postRender.removeEventListener(zaehlen); };
+    viewer.scene.postRender.addEventListener(zaehlen); }
+  if (!(await bremse)) { besuch.ruht = true; hinweis(t('hinweis.ruht'), true); log('[Atlas U2] Bremse: Grenze erreicht, keine Google-Abrufe'); return; }
   let tileset;
   try { tileset = await Cesium.Cesium3DTileset.fromUrl('https://tile.googleapis.com/v1/3dtiles/root.json?key=' + encodeURIComponent(key), {
     showCreditsOnScreen: true,
@@ -139,6 +177,7 @@
     // Netz weg, Schlüssel gesperrt oder Kontingent erschöpft: verständlich melden statt leerer Fläche (Codex-Prüfung 03.12.)
     // G4c 05.12.2026: Kontingent leer (429/RESOURCE_EXHAUSTED) → „ruht für heute“, auch in ?ansicht=original
     const leer = kontingentLeer(e);
+    if (leer) besuch.ruht = true;
     hinweis(t(leer ? 'hinweis.ruht' : 'hinweis.netz'), true);
     log('[Atlas U2] Kacheln nicht erreichbar' + (leer ? ' (Kontingent leer)' : '') + ': ' + fehlerText(e));
     return;
@@ -163,7 +202,11 @@
 
   // Zähler: neue Kacheln + offene Abrufe
   let kacheln = 0, offen = 0;
-  tileset.tileLoad.addEventListener(() => kacheln++);
+  tileset.tileLoad.addEventListener(() => {
+    kacheln++; besuch.kacheln++;
+    if (besuch.ersteKachelMs === null) besuch.ersteKachelMs = Math.round(performance.now() - besuch.t0);
+  });
+  tileset.allTilesLoaded.addEventListener(() => { if (besuch.geladenMs === null) besuch.geladenMs = Math.round(performance.now() - besuch.t0); });
   tileset.loadProgress.addEventListener((ausstehend, inArbeit) => { offen = ausstehend + inArbeit; });
   // G4c: Läuft das Kontingent während des Besuchs leer, liefern die Kachelabrufe 429 → einmal dieselbe Meldung zeigen
   let ruhtGemeldet = false;
@@ -172,7 +215,7 @@
     // Nach „Kontingent leer“ nicht jede weitere Kachel einzeln loggen (Prüfung 05.12.: 57 gleiche Zeilen), nur zählen
     if (ruhtGemeldet && kontingentLeer(e)) { if (++ladefehlerStumm % 50 === 0) log('[Atlas U2] weitere Ladefehler 429: ' + ladefehlerStumm); return; }
     log('[Atlas U2] Ladefehler ' + fehlerText(e));
-    if (!ruhtGemeldet && kontingentLeer(e)) { ruhtGemeldet = true; hinweis(t('hinweis.ruht'), true); log('[Atlas U2] Kontingent leer'); }
+    if (!ruhtGemeldet && kontingentLeer(e)) { ruhtGemeldet = true; besuch.ruht = true; hinweis(t('hinweis.ruht'), true); log('[Atlas U2] Kontingent leer'); }
   });
 
   // Flugbahn wie AtlasFlug.cs (Höhe logarithmisch, weich); Kreis um das Ziel
@@ -248,6 +291,7 @@
     const stufeSetzen = n => {
       stufe = n;
       auswahl.stufe = n;
+      if (n > 0) besuch.sprossen.add(n);   // nur welche Sprosse, nie wo
       auswahl.land = ort.c;
       for (const [wert, button] of buttons) button.setAttribute('aria-pressed', String(wert === n));
       status.textContent = n === 0 ? t('leiter.kugel') : landname(ort) + (n <= 2 && ort.stadt ? ' › ' + stadtname() : '');

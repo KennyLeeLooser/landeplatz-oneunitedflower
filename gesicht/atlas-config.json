@@ -1,6 +1,8 @@
 {
   "format": "caelum-atlas-config/1",
-  "hinweis": "Öffentlicher Browser-Zugang für den Caelum Atlas auf oneunitedflower.ch. In der Google-Konsole gesperrt auf die Referrer https://oneunitedflower.ch/*, https://www.oneunitedflower.ch/* (+ http://localhost:8823/* zum Testen) und nur auf die Map Tiles API. Budget-Alarm 10 CHF.",
+  "hinweis": "Öffentlicher Browser-Zugang für den Caelum Atlas auf oneunitedflower.ch. In der Google-Konsole gesperrt auf die Referrer https://oneunitedflower.ch/*, https://www.oneunitedflower.ch/* (+ http://localhost:8823/* zum Testen) und nur auf die Map Tiles API. Budget-Alarm 1 CHF/Jahr. api = eigene Kostenbremse (Cloudflare Worker, höchstens 60 root-Abrufe/Tag, 950/Monat); messung = anonyme Besuchswerte (G3b), erst nach dem Datenschutz-Hinweis auf true.",
+  "api": "https://atlas-api.caelum.one",
+  "messung": false,
   "google": {
     "mapTilesKey": "AIzaSyBIqQ_IxF4beSk7b24PM2dM4f8awauHsUQ"
   },
