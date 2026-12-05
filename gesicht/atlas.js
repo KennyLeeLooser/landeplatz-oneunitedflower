@@ -16,6 +16,11 @@
   const messflug = !original && p.flug;
   const auswahl = { land: 'CH', stufe: 0 };
   const hinweis = (text, sichtbar = !original) => { if (!sichtbar) return; let h = behaelter.querySelector('.atlas-hinweis'); if (!h) { h = document.createElement('p'); h.className = 'atlas-hinweis'; behaelter.append(h); } h.textContent = text; };
+  // G4c: Fehlertext ohne Schlüssel; Kontingent leer = HTTP 429 bzw. Google „RESOURCE_EXHAUSTED“/„quota“ (Cesium RequestErrorEvent)
+  const fehlerText = e => (e === undefined || e === null ? '' : String(e.message || e) +
+    (e.statusCode ? ' (HTTP ' + e.statusCode + ')' : '')).replace(/key=[^&\s"']+/g, 'key=…').slice(0, 300);
+  const kontingentLeer = e => !!e && (e.statusCode === 429 || /Status Code: 429|RESOURCE_EXHAUSTED|quota/i.test(
+    String(e.message || '') + ' ' + String(e) + ' ' + (typeof e.response === 'string' ? e.response : '')));
   if (typeof Cesium === 'undefined') { hinweis('Die Karte konnte nicht geladen werden.'); log('[Atlas U2] Cesium fehlt'); return; }
   // Versuchsparameter nur als endliche Zahl in festen Grenzen (Codex-Prüfung 03.12.: ?bildrate=0 oder Infinity brach den Start)
   const GRENZEN = { bildrate: [1, 240], aufloesung: [0.25, 2], sse: [1, 256], laden: [1, 64], cachemb: [16, 4096], tempo: [0.05, 20],
@@ -132,8 +137,10 @@
     progressiveResolutionHeightFraction: zahl('progressiv', 0),
   }); } catch (e) {
     // Netz weg, Schlüssel gesperrt oder Kontingent erschöpft: verständlich melden statt leerer Fläche (Codex-Prüfung 03.12.)
-    hinweis('Die Karte ist gerade nicht erreichbar. Bitte später noch einmal versuchen.');
-    log('[Atlas U2] Kacheln nicht erreichbar: ' + String(e && e.message || e).split('?')[0]);
+    // G4c 05.12.2026: Kontingent leer (429/RESOURCE_EXHAUSTED) → „ruht für heute“, auch in ?ansicht=original
+    const leer = kontingentLeer(e);
+    hinweis(t(leer ? 'hinweis.ruht' : 'hinweis.netz'), true);
+    log('[Atlas U2] Kacheln nicht erreichbar' + (leer ? ' (Kontingent leer)' : '') + ': ' + fehlerText(e));
     return;
   }
   if (kontextWeg) { tileset.destroy(); return; }
@@ -158,7 +165,15 @@
   let kacheln = 0, offen = 0;
   tileset.tileLoad.addEventListener(() => kacheln++);
   tileset.loadProgress.addEventListener((ausstehend, inArbeit) => { offen = ausstehend + inArbeit; });
-  tileset.tileFailed.addEventListener(e => log('[Atlas U2] Ladefehler ' + (e.message || '').split('?')[0]));
+  // G4c: Läuft das Kontingent während des Besuchs leer, liefern die Kachelabrufe 429 → einmal dieselbe Meldung zeigen
+  let ruhtGemeldet = false;
+  let ladefehlerStumm = 0;
+  tileset.tileFailed.addEventListener(e => {
+    // Nach „Kontingent leer“ nicht jede weitere Kachel einzeln loggen (Prüfung 05.12.: 57 gleiche Zeilen), nur zählen
+    if (ruhtGemeldet && kontingentLeer(e)) { if (++ladefehlerStumm % 50 === 0) log('[Atlas U2] weitere Ladefehler 429: ' + ladefehlerStumm); return; }
+    log('[Atlas U2] Ladefehler ' + fehlerText(e));
+    if (!ruhtGemeldet && kontingentLeer(e)) { ruhtGemeldet = true; hinweis(t('hinweis.ruht'), true); log('[Atlas U2] Kontingent leer'); }
+  });
 
   // Flugbahn wie AtlasFlug.cs (Höhe logarithmisch, weich); Kreis um das Ziel
   // Höhen über dem Ellipsoid. Boden Zürich ≈ 408 m ü. M. + Geoid ≈ 48 m → ≈ 456 m Ellipsoidhöhe (S182: Stadtflug lag sonst unter dem Boden).
