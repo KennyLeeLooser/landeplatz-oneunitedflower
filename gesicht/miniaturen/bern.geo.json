@@ -1,0 +1,26 @@
+{
+  "_kopf": "Copyright © 2026 Caelum GmbH, Kenny Looser. Erzeugt von blender/miniatur_bern.py (Claude, GB-7).",
+  "stadt": "Bern",
+  "land": "CH",
+  "massstab": 200.0,
+  "ursprung": {
+    "name": "Zytglogge (Fusspunkt)",
+    "lat": 46.94797,
+    "lon": 7.44768,
+    "hoehe": 590.0,
+    "genauigkeit_m": 30
+  },
+  "achsen": "ENU wie Cesium Transforms.eastNorthUpToFixedFrame am Ursprung: Blender +X Ost, +Y Nord, +Z oben; Modellmeter × massstab = echte Meter. Unity nach Miniaturwelt.Ausrichten: +X Ost, +Z Nord, +Y oben.",
+  "marken": {
+    "Osten": [
+      100,
+      0,
+      0
+    ],
+    "Norden": [
+      0,
+      100,
+      0
+    ]
+  }
+}

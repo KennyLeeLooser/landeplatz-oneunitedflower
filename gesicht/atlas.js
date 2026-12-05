@@ -11,9 +11,12 @@
   behaelter.classList.add('atlas');
   // atlas-config.json liegt neben dieser Datei (Landeplatz: im Gesicht-Ordner)
   const basis = new URL('.', document.currentScript ? document.currentScript.src : location.href).href;
-  const hinweis = text => { let h = behaelter.querySelector('.atlas-hinweis'); if (!h) { h = document.createElement('p'); h.className = 'atlas-hinweis'; behaelter.append(h); } h.textContent = text; };
-  if (typeof Cesium === 'undefined') { hinweis('Die Karte konnte nicht geladen werden.'); log('[Atlas U2] Cesium fehlt'); return; }
   const p = Object.fromEntries(new URLSearchParams(location.search));
+  const original = p.ansicht === 'original';
+  const messflug = !original && p.flug;
+  const auswahl = { land: 'CH', stufe: 0 };
+  const hinweis = (text, sichtbar = !original) => { if (!sichtbar) return; let h = behaelter.querySelector('.atlas-hinweis'); if (!h) { h = document.createElement('p'); h.className = 'atlas-hinweis'; behaelter.append(h); } h.textContent = text; };
+  if (typeof Cesium === 'undefined') { hinweis('Die Karte konnte nicht geladen werden.'); log('[Atlas U2] Cesium fehlt'); return; }
   // Versuchsparameter nur als endliche Zahl in festen Grenzen (Codex-Prüfung 03.12.: ?bildrate=0 oder Infinity brach den Start)
   const GRENZEN = { bildrate: [1, 240], aufloesung: [0.25, 2], sse: [1, 256], laden: [1, 64], cachemb: [16, 4096], tempo: [0.05, 20],
     warten: [0, 120], bewegtsse: [0, 256], kegel: [0, 1], fovwarten: [0, 10], cullfaktor: [1, 1000], progressiv: [0, 1], geoid: [-200, 200] };
@@ -44,13 +47,20 @@
   const cesiumHimmel = zahl('himmel', handy ? 0 : 1) !== 0;
   // Gleichzeitige Abrufe je Server (Cesium-Standard 18)
   Cesium.RequestScheduler.requestsByServer['tile.googleapis.com:443'] = zahl('laden', 18);
-  const viewer = new Cesium.Viewer(behaelter, {
+  const kinder = new Set(behaelter.children);
+  let viewer;
+  try { viewer = new Cesium.Viewer(behaelter, {
     globe: false, baseLayer: false, skyAtmosphere: new Cesium.SkyAtmosphere(),
     timeline: false, animation: false, baseLayerPicker: false, geocoder: false, homeButton: false,
     sceneModePicker: false, navigationHelpButton: false, fullscreenButton: false, infoBox: false, selectionIndicator: false,
-    requestRenderMode: false,
+    requestRenderMode: false, showRenderLoopErrors: !original,
     contextOptions: { webgl: { alpha: !cesiumHimmel } },   // durchsichtig → CSS-Himmel dahinter
-  });
+  }); } catch (e) {
+    for (const kind of [...behaelter.children]) if (!kinder.has(kind)) kind.remove();
+    if (!/WebGL|Error constructing CesiumWidget/i.test(String(e))) throw e;
+    hinweis(t('hinweis.webgl'));
+    return;
+  }
   viewer.scene.skyBox.show = true;
 
   // D1b: WebGL-Kontextverlust (Tabwechsel, Fenstergrösse, Speichermangel am Handy). Cesium rendert sonst weiter und zeigt
@@ -70,9 +80,9 @@
     const c = viewer.camera;
     const gemerkt = { pos: Cesium.Cartesian3.clone(c.positionWC), dir: Cesium.Cartesian3.clone(c.directionWC), up: Cesium.Cartesian3.clone(c.upWC) };
     viewer.useDefaultRenderLoop = false;
-    hinweis(t('hinweis.grafik'));
+    hinweis(t('hinweis.grafik'), true);
     log('[Atlas U2] WebGL-Kontext verloren');
-    if (p.flug) return;   // Messbahn: Werte wären nach dem Neustart nicht vergleichbar
+    if (messflug) return;   // Messbahn: Werte wären nach dem Neustart nicht vergleichbar
     let fertig = false, uhr;
     const neustart = () => {
       if (fertig) return; fertig = true; clearTimeout(uhr);
@@ -126,6 +136,7 @@
     log('[Atlas U2] Kacheln nicht erreichbar: ' + String(e && e.message || e).split('?')[0]);
     return;
   }
+  if (kontextWeg) { tileset.destroy(); return; }
   viewer.scene.primitives.add(tileset);
   if (kamera) { const h = behaelter.querySelector('.atlas-hinweis'); if (h) h.remove(); }   // Neustart geglückt
   // W2c: ?bewegtsse=n → gröbere Detailstufe nur solange sich die Kamera bewegt (Kreis/Drehen), danach zurück auf ?sse.
@@ -174,7 +185,7 @@
     return { pos, dir, up };
   };
   const tempo = Math.max(zahl('tempo', 1), 0.01);
-  if (!p.flug) { await startansicht(); return; }
+  if (!messflug) { await startansicht(); return; }
 
   // Startansicht für Besucher (6a, Landeplatz oneunitedflower.ch): Kugel über Europa, Knöpfe fliegen zu den Zielen.
   // Steuerung = Cesium-Standard (Ziehen dreht, Mausrad/Zwei-Finger zoomt). Ziele kommen später aus der Zoomleiter (W3).
@@ -182,9 +193,11 @@
     const welt = stellen(lon, lat - 4, 4e6, lon, lat);
     if (kamera) cam.setView({ destination: kamera.pos, orientation: { direction: kamera.dir, up: kamera.up } });   // D1b: Blick wie vor dem Verlust
     else cam.setView({ destination: welt.pos, orientation: { direction: welt.dir, up: welt.up } });
+    if (original) return;
     let orte;
     try { const r = await fetch(basis + 'orte.json'); if (!r.ok) throw Error(); orte = await r.json(); }
     catch { hinweis('Die Länderauswahl konnte nicht geladen werden.'); return; }
+    if (kontextWeg) return;
     const namen = new Intl.DisplayNames([sprache], { type: 'region' });
     // D1a: Intl kennt die X-Gebiete nicht (XC, XG, XS) und gibt dann das Kürzel selbst zurück → texte.json „land.XX“, sonst Name aus orte.json
     const landname = o => {
@@ -193,7 +206,14 @@
       return texte['land.' + o.c] ? t('land.' + o.c) : (o.t?.[sprache] || o.n);
     };
     orte.sort((a, b) => landname(a).localeCompare(landname(b), 'de'));
-    let ort = orte.find(o => o.c === 'CH') || orte[0], stufe = 0;
+    let ort = orte.find(o => o.c === auswahl.land) || orte[0];
+    let { stufe } = auswahl;
+    let modell, anfrage = 0;
+    const miniaturen = () => fetch(basis + 'miniaturen/index.json').then(async r => {
+      if (!r.ok) throw Error();
+      return r.json();
+    });
+    const stadtname = () => ort.stadt?.t?.[sprache] || ort.stadt?.n || landname(ort);
     const leiste = document.createElement('nav'); leiste.className = 'atlas-leiste'; leiste.setAttribute('aria-label', 'Zoomleiter');
     const status = document.createElement('p'); status.className = 'atlas-status'; status.setAttribute('role', 'status');
     const panel = document.createElement('section'); panel.className = 'atlas-menue'; panel.hidden = true; panel.id = 'atlas-orte';
@@ -210,12 +230,64 @@
       } return innen; };
       const land = orte.find(o => o.p.some(enthaelt)); if (land) ort = land;
     };
-    const fliegen = (n, auswahl = false) => {
-      if (!auswahl && (n === 2 || n === 3)) mitteLand();
-      if (n === 1) { status.textContent = t('hinweis.miniatur').replace('{0}', () => landname(ort)); return; }
+    const stufeSetzen = n => {
       stufe = n;
+      auswahl.stufe = n;
+      auswahl.land = ort.c;
       for (const [wert, button] of buttons) button.setAttribute('aria-pressed', String(wert === n));
-      status.textContent = n === 0 ? t('leiter.kugel') : landname(ort) + (n === 2 && ort.stadt ? ' › ' + (ort.stadt.t?.[sprache] || ort.stadt.n) : '');
+      status.textContent = n === 0 ? t('leiter.kugel') : landname(ort) + (n <= 2 && ort.stadt ? ' › ' + stadtname() : '');
+    };
+    const miniaturAus = () => {
+      anfrage++;
+      if (modell) viewer.scene.primitives.remove(modell);
+      modell = undefined;
+      tileset.show = true;
+    };
+    const miniaturAn = async (kameraBehalten = false) => {
+      const auftrag = ++anfrage;
+      const aktuell = () => !kontextWeg && auftrag === anfrage;
+      const fehlt = () => {
+        if (!aktuell()) return;
+        miniaturAus();
+        if (stufe === 1) stufeSetzen(2);
+        status.textContent = t('hinweis.miniatur').replace('{0}', () => stadtname());
+      };
+      try {
+        const id = (await miniaturen())[ort.c];
+        if (!aktuell()) return;
+        if (!id) { fehlt(); return; }
+        const pfad = basis + 'miniaturen/' + id;
+        const antwort = await fetch(pfad + '.geo.json');
+        if (!antwort.ok) throw Error();
+        const { ursprung, massstab } = await antwort.json();
+        if (!aktuell()) return;
+        const anker = Cesium.Cartesian3.fromDegrees(ursprung.lon, ursprung.lat, ursprung.hoehe);
+        const enu = Cesium.Transforms.eastNorthUpToFixedFrame(anker);
+        const modelMatrix = Cesium.Matrix4.multiplyByUniformScale(enu, massstab, new Cesium.Matrix4());
+        // Nur Y-up zu Z-up umrechnen. Die glTF-Vorwärtsachse darf ENU nicht zusätzlich drehen.
+        const geladen = await Cesium.Model.fromGltfAsync({ url: pfad + '.glb', modelMatrix, forwardAxis: Cesium.Axis.X });
+        if (!aktuell()) { geladen.destroy(); return; }
+        modell = viewer.scene.primitives.add(geladen);
+        modell.errorEvent.addEventListener(fehlt);
+        modell.readyEvent.addEventListener(() => {
+          if (!aktuell()) return;
+          tileset.show = false;
+          stufeSetzen(1);
+          if (kameraBehalten) return;
+          cam.cancelFlight();
+          // Blick von Süden auf die Mitte des Altstadtmodells, in Metern relativ zum Zytglogge.
+          const ziel = Cesium.Matrix4.multiplyByPoint(enu, new Cesium.Cartesian3(330, 20, 0), new Cesium.Cartesian3());
+          cam.lookAt(ziel, new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-48), 2050));
+          cam.lookAtTransform(Cesium.Matrix4.IDENTITY);
+        });
+      } catch { fehlt(); }
+    };
+    const fliegen = (n, auswahl = false) => {
+      if (n === 1 && stufe === 1) return;
+      miniaturAus();
+      if (n === 1) { void miniaturAn(); return; }
+      if (!auswahl && (n === 2 || n === 3) && stufe !== 1) mitteLand();
+      stufeSetzen(n);
       if (n === 0) { cam.flyTo({ destination: welt.pos, orientation: { direction: welt.dir, up: welt.up }, duration: 2 }); return; }
       if (n === 3 || !ort.stadt) {
         const [w, s, e, norden] = ort.box;
@@ -232,6 +304,9 @@
       b.addEventListener('click', aktion); leiste.append(b); return b;
     };
     knopf('Z\u00fcrich', 'Z\u00fcrich', () => {
+      miniaturAus();
+      ort = orte.find(o => o.c === 'CH') || ort;
+      stufeSetzen(2);
       const v = stellen(lon, lat - 0.012, boden + 900, lon, lat);
       cam.flyTo({ destination: v.pos, orientation: { direction: v.dir, up: v.up }, duration: 6, easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT });
     });
@@ -239,10 +314,9 @@
     menue.setAttribute('aria-expanded', 'false'); menue.setAttribute('aria-controls', panel.id);
     knopf('+', 'Näher', () => fliegen(stufe === 0 ? 3 : stufe === 3 ? 2 : 1));
     for (const [n, text, titel] of [[1, '1', t('leiter.miniatur')], [2, '2', t('leiter.stadt')], [3, '3', t('leiter.land')], [0, '\u25cf', t('leiter.kugel')]]) {
-      const b = knopf(text, titel, () => fliegen(n)); buttons.set(n, b); b.setAttribute('aria-pressed', String(n === 0));
-      if (n === 1) b.classList.add('atlas-bald');
+      const b = knopf(text, titel, () => fliegen(n)); buttons.set(n, b);
     }
-    knopf('−', 'Weiter weg', () => fliegen(stufe === 2 ? 3 : 0));
+    knopf('−', 'Weiter weg', () => fliegen(stufe === 1 ? 2 : stufe === 2 ? 3 : 0));
     const anzeigen = () => {
       liste.replaceChildren(); const q = suche.value.trim().toLocaleLowerCase('de');
       for (const o of orte) {
@@ -256,6 +330,8 @@
     suche.addEventListener('input', anzeigen);
     panel.addEventListener('keydown', e => { if (e.key === 'Escape') { panel.hidden = true; menue.setAttribute('aria-expanded', 'false'); menue.focus(); } });
     anzeigen(); behaelter.append(leiste, panel, status);
+    stufeSetzen(stufe);
+    if (stufe === 1) void miniaturAn(true);
     log('[Atlas U2] Startansicht');
   }
   log('[Atlas Flug] Bahn ' + p.flug + ', ' + (bahn.length - 1) + ' Abschnitte, Tempo ' + tempo + ', Vorladen ' + tileset.preloadFlightDestinations);
