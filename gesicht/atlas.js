@@ -63,7 +63,8 @@
   const sprache = p.sprache || document.documentElement.lang || 'de';
   const t = k => texte[k]?.[sprache] || texte[k]?.de || k;
   besuch.api = typeof konfig.api === 'string' && /^https:\/\//.test(konfig.api) ? konfig.api.replace(/\/+$/, '') : '';
-  besuch.messen = konfig.messung === true;
+  // Widerspruch per Browser-Signal (Datenschutzerklärung caelum.one, Abschnitt 11): GPC oder Do Not Track → keine Messwerte
+  besuch.messen = konfig.messung === true && navigator.globalPrivacyControl !== true && navigator.doNotTrack !== '1';
   besuch.sprache = sprache;
   // G4 eigene Kostenbremse (atlas-api.caelum.one): schon jetzt fragen, solange der Hauptfaden frei ist – der Viewer-Aufbau blockiert
   // ihn sonst länger als die Wartezeit (Prüfung 05.12.: „zu“ wurde dadurch übergangen). Antwortet sie nicht in 4 s, lädt die Karte
